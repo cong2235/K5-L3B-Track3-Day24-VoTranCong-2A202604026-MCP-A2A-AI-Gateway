@@ -198,12 +198,18 @@ không gọi Evidence Gateway) có `review_case` (gắn `ui://case-review/review
 và `list_flagged`. `review_case` đánh dấu `UNLINKED` cho ref không có `tool_result_consumed` trong chính case đó.
 Test in-process bằng `mcp.Client(server)`: metadata UI, MIME `text/html;profile=mcp-app`, phát hiện ref
 không liên kết, từ chối `../secrets`, flag idempotent và không sửa `outputs/`.
-Ảnh: ![review](../../advanced/screenshots/mcp-app-review-L3A_MOCK_022.png)
-![flag](../../advanced/screenshots/mcp-app-flag-L3A_MOCK_067.png)
-Demo chạy bằng host mini tự viết (`advanced/case_review/host_demo.py`) chuyển `postMessage` giữa iframe
-sandbox và server qua client in-process: bấm "Flag case" lần 1 báo `flagged`, lần 2 báo `already flagged`, và
-`flags.jsonl` chỉ có 1 dòng. Tôi **chưa** chạy trong host chính thức `examples/basic-host` của repo ext-apps,
-và mới duyệt 2 case trong host demo (022 và 067), chưa đủ "3 case" như đề.
+Demo trong host chính thức `examples/basic-host` của repo ext-apps (clone `modelcontextprotocol/ext-apps`,
+`npm install`, chạy `SERVERS='["http://localhost:8002/mcp"]'` với server `case-review` ở `--transport http`; host
+chạy trong trình duyệt nên server có thêm CORS cho `http://localhost:8080`). Tôi duyệt 3 case rồi đánh dấu 1 case:
+`L3A_MOCK_022` (có `data_conflicts`), `L3A_MOCK_007` (`insufficient_evidence`), `L3A_MOCK_067` (không chắc).
+Cả 3 giao diện hiển thị trong host, bấm "Flag case" trên 067 lần 1 báo `flagged`, lần 2 báo `already flagged`, và
+`review/flags.jsonl` chỉ có đúng 1 dòng (`L3A_MOCK_067`, `NEEDS_SECOND_LOOK`).
+Ảnh: ![022](../../advanced/screenshots/basic-host-review-L3A_MOCK_022.png)
+![007](../../advanced/screenshots/basic-host-review-L3A_MOCK_007.png)
+![067 sau khi flag](../../advanced/screenshots/basic-host-flag-L3A_MOCK_067.png)
+Tôi điều khiển trình duyệt (Edge headless) bằng giao thức DevTools để nhập input, bấm "Call Tool" và bấm
+"Flag case" trong iframe lồng nhau; ngoài ra có host mini tự viết `advanced/case_review/host_demo.py` để chạy nhanh
+không cần Node (ảnh `mcp-app-*.png`). Chưa thử trên host khác (ví dụ ứng dụng chat AI có hỗ trợ MCP Apps).
 
 **Bài 2 · AG-UI (`advanced/agui/`).** `ObservingGateway` và `ObservingTrace` bọc gateway và trace writer, không sửa
 `solve_case`. 9 test: thứ tự event (RUN_STARTED đầu, đúng một RUN_FINISHED hoặc RUN_ERROR ở cuối, mỗi
@@ -211,7 +217,7 @@ và mới duyệt 2 case trong host demo (022 và 067), chưa đủ "3 case" nh�
 và mọi `STATE_DELTA` cho `status="done"`, `output.case_id` đúng và timeline đủ 5 loại event bắt buộc; câu hỏi
 tiếp theo cùng `threadId` được trả lời từ output (không gọi MCP thêm); solver ném `NotImplementedError` thì
 kết thúc bằng `RUN_ERROR`; đóng stream thì task điều tra bị cancel; retry hiện ra trong kết quả tool call.
-Demo với mock-server `--fault-rate 0.2` (UI hiện `retried ×1` ở 2 tool call, stats `retries 2`, vẫn `done`):
+Demo với mock-server `--fault-rate 0.2` (đề gợi ý 0,05; tôi dùng mức cao hơn để retry hiện rõ: UI hiện `retried ×1` ở 2 tool call, stats `retries 2`, vẫn `done`):
 ![retry](../../advanced/screenshots/agui-retry-fault0.2.png)
 ![timeline](../../advanced/screenshots/agui-timeline-chat.png)
 Điều tôi chưa kiểm: chỉ thử trên Edge headless, chat là luật (không LLM) nên chỉ hiểu một số từ khoá.

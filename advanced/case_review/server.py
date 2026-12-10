@@ -167,15 +167,21 @@ def main() -> None:
     parser.add_argument("--root", default=".", help="repo root holding outputs/ and traces/")
     parser.add_argument("--transport", choices=["stdio", "http"], default="stdio")
     parser.add_argument("--port", type=int, default=8002)
+    parser.add_argument("--cors-origin", action="append", default=["http://localhost:8080"],
+                        help="browser origin allowed to call the HTTP transport (a web host)")
     args = parser.parse_args()
     server = build_server(Path(args.root))
     if args.transport == "stdio":
         server.run("stdio")
     else:
         import uvicorn
+        from starlette.middleware.cors import CORSMiddleware
 
-        uvicorn.run(server.streamable_http_app(), host="127.0.0.1", port=args.port,
-                    log_level="warning")
+        # A browser-based host (e.g. ext-apps basic-host) calls this server from another origin.
+        app = CORSMiddleware(server.streamable_http_app(), allow_origins=args.cors_origin,
+                             allow_methods=["GET", "POST", "DELETE", "OPTIONS"], allow_headers=["*"],
+                             expose_headers=["Mcp-Session-Id"])
+        uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

@@ -24,13 +24,22 @@ python -m advanced.case_review --transport stdio        # hoặc: --transport ht
 python -m advanced.case_review.host_demo                # host mini ở http://127.0.0.1:8004/
 ```
 
-`host_demo` nhúng UI vào iframe sandbox, chuyển `ui/initialize`, `tool-result`, `tools/call` qua
-`postMessage` (đúng bảng giao thức trong đề). Đây là host tự viết để demo, không phải
-`examples/basic-host` của repo ext-apps.
+**Host chính thức** (`examples/basic-host` của repo ext-apps, cần Node):
+
+```sh
+python -m advanced.case_review --transport http --port 8002   # CORS cho http://localhost:8080
+git clone https://github.com/modelcontextprotocol/ext-apps && cd ext-apps/examples/basic-host
+npm install && npx cross-env NODE_ENV=development npm run build
+SERVERS='["http://localhost:8002/mcp"]' npx tsx serve.ts       # mở http://localhost:8080
+# chọn server case-review, tool review_case, Input {"case_id": "L3A_MOCK_022"}, Call Tool
+```
+
+`host_demo` là host mini tự viết (không cần Node): nhúng UI vào iframe sandbox, chuyển `ui/initialize`,
+`tool-result`, `tools/call` qua `postMessage` (đúng bảng giao thức trong đề).
 
 - Ràng buộc: `case_id` kiểm bằng `CASE_ID_PATTERN` (`../secrets` bị từ chối), `reason_code` theo
   `^[A-Z][A-Z0-9_]{2,79}$`, HTML tự chứa và render bằng `textContent`, tool trả cả `content` dạng text.
-- Ảnh: `screenshots/mcp-app-review-L3A_MOCK_022.png`, `screenshots/mcp-app-flag-L3A_MOCK_067.png`.
+- Ảnh: `screenshots/basic-host-*.png` (host chính thức: 3 case + flag), `screenshots/mcp-app-*.png` (host mini).
 
 ## Bài 2 · AG-UI: `advanced/agui/`
 
