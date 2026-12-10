@@ -97,7 +97,9 @@ class Case:
         self.emit("handoff", agent, target="coordinator", decision_code=code,
                   evidence_refs=refs or None)
 
-    async def fetch(self, agent: str, tool: str, key: str | None = None, **args: str) -> dict | None:
+    async def fetch(
+        self, agent: str, tool: str, key: str | None = None, **args: str
+    ) -> dict | None:
         """Call one tool as ``agent``; trace consumption; None when the source stays down."""
         if tool not in ALLOWED_TOOLS[agent]:
             raise PermissionError(f"{agent} may not call {tool}")
@@ -202,7 +204,8 @@ def decide(facts: dict[str, Any], hint: str, received_at: str) -> Decision:
         if refunds:
             rf = refunds[-1]
             if rf["status"] == "failed":
-                return Decision("refund_failed", "action_required", 0.95, "REFUND_FAILED_AT_PROVIDER",
+                return Decision("refund_failed", "action_required", 0.95,
+                                "REFUND_FAILED_AT_PROVIDER",
                                 [{"party_type": "payment_provider", "party_id": None}],
                                 line("REFUND_REISSUE", rf["amount"], rf["refund_id"]),
                                 ["REISSUE_REFUND"],
@@ -257,7 +260,8 @@ def decide(facts: dict[str, Any], hint: str, received_at: str) -> Decision:
         late, _, conflicts = _late_check(facts)
         if not late:
             return None
-        handed = _dt((ship or {}).get("handed_to_carrier_at") or order.get("order_delivered_carrier_date"))
+        handed = _dt((ship or {}).get("handed_to_carrier_at")
+                     or order.get("order_delivered_carrier_date"))
         limit = max((_dt(i["shipping_limit_date"]) for i in items), default=None)
         seller_fault = bool(handed and limit and handed > limit)
         keys = ["get_order", "get_order_items", "get_shipment", "policy"]
@@ -272,7 +276,8 @@ def decide(facts: dict[str, Any], hint: str, received_at: str) -> Decision:
                         line("LATE_DELIVERY_FREIGHT_REFUND", freight, order_id),
                         ["REFUND_FREIGHT"], conflicts, keys)
 
-    order_of_checks = (delivery_state, payment_state) if hint == "delivery" else (payment_state, delivery_state)
+    order_of_checks = ((delivery_state, payment_state) if hint == "delivery"
+                       else (payment_state, delivery_state))
     for check in order_of_checks:
         result = check()
         if result:
@@ -303,7 +308,8 @@ def verify(out: dict[str, Any], ctx: Case) -> tuple[dict[str, Any], str]:
     """Cross-check the draft. Failing checks downgrade the conclusion (never 'fix' numbers)."""
     problems: list[str] = []
     fin, asm = out["financial_resolution"], out["assessment"]
-    if _money(sum(l["amount_brl"] for l in fin["refund_lines"])) != _money(fin["recommended_refund_brl"]):
+    line_total = _money(sum(ln["amount_brl"] for ln in fin["refund_lines"]))
+    if line_total != _money(fin["recommended_refund_brl"]):
         problems.append("REFUND_TOTAL_MISMATCH")
     if asm["case_status"] == "no_action" and fin["recommended_refund_brl"] > 0:
         problems.append("NO_ACTION_WITH_REFUND")
@@ -406,7 +412,7 @@ async def solve_case(
         "data_conflicts": decision.conflicts,
         "financial_resolution": {
             "currency": "BRL",
-            "recommended_refund_brl": _money(sum(l["amount_brl"] for l in decision.lines)),
+            "recommended_refund_brl": _money(sum(ln["amount_brl"] for ln in decision.lines)),
             "refund_lines": decision.lines,
         },
         "resolution_actions": decision.actions,

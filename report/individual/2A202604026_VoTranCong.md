@@ -53,6 +53,10 @@ Số lấy từ `results/runs.csv` (cột `note`, `requests`, `server_calls`, `r
 | `fault=0.05` | `e08638f6b857` | 597 | 640 | 43 | 0 | 0 |
 | `fault=0.2` | `e08638f6b857` | 594 | 739 | 145 | 4 | 0 |
 
+Ghi chú: sau 3 lần chạy thí nghiệm tôi chỉ sửa định dạng `workflow.py` (xuống dòng, đổi tên biến `l` thành
+`ln` cho `ruff`), nên lần chạy `final` có `workflow_sha` khác 3 dòng trên. Tôi đã so 100 output của hai
+lần chạy `final` trước và sau khi sửa, bỏ phần `evidence_ref`: giống hệt nhau (0 case khác).
+
 Giải thích bằng số (nêu metric và điều kiện cho mọi so sánh):
 
 - Retry che được lỗi tới mức `fault` nào? Với `fault=0.05`, 43 retry che hết lỗi: `failures=0`,
@@ -185,4 +189,29 @@ AI đã dùng (công cụ, cho phần nào), tài liệu đã đọc, người �
 
 ## 6. Bonus (nếu làm)
 
-Không làm bài bonus (MCP Apps, AG-UI).
+Cả hai bài nằm trong [advanced/](../../advanced/README.md) (cách chạy ở README đó). Chạy test:
+`pytest advanced/tests -q` cho kết quả 19 passed (10 test MCP Apps, 9 test AG-UI).
+
+**Bài 1 · MCP Apps (`advanced/case_review/`).** Server `case-review` (đọc `outputs/` và `traces/`,
+không gọi Evidence Gateway) có `review_case` (gắn `ui://case-review/review.html`), `flag_case`
+(`visibility=["app"]`, ghi `review/flags.jsonl`, idempotent theo `(case_id, reason_code)`), `list_cases`
+và `list_flagged`. `review_case` đánh dấu `UNLINKED` cho ref không có `tool_result_consumed` trong chính case đó.
+Test in-process bằng `mcp.Client(server)`: metadata UI, MIME `text/html;profile=mcp-app`, phát hiện ref
+không liên kết, từ chối `../secrets`, flag idempotent và không sửa `outputs/`.
+Ảnh: ![review](../../advanced/screenshots/mcp-app-review-L3A_MOCK_022.png)
+![flag](../../advanced/screenshots/mcp-app-flag-L3A_MOCK_067.png)
+Demo chạy bằng host mini tự viết (`advanced/case_review/host_demo.py`) chuyển `postMessage` giữa iframe
+sandbox và server qua client in-process: bấm "Flag case" lần 1 báo `flagged`, lần 2 báo `already flagged`, và
+`flags.jsonl` chỉ có 1 dòng. Tôi **chưa** chạy trong host chính thức `examples/basic-host` của repo ext-apps,
+và mới duyệt 2 case trong host demo (022 và 067), chưa đủ "3 case" như đề.
+
+**Bài 2 · AG-UI (`advanced/agui/`).** `ObservingGateway` và `ObservingTrace` bọc gateway và trace writer, không sửa
+`solve_case`. 9 test: thứ tự event (RUN_STARTED đầu, đúng một RUN_FINISHED hoặc RUN_ERROR ở cuối, mỗi
+`toolCallId` đủ START/ARGS/END/RESULT, TEXT_MESSAGE cùng `messageId`, STEP khớp cặp); áp tuần tự `STATE_SNAPSHOT`
+và mọi `STATE_DELTA` cho `status="done"`, `output.case_id` đúng và timeline đủ 5 loại event bắt buộc; câu hỏi
+tiếp theo cùng `threadId` được trả lời từ output (không gọi MCP thêm); solver ném `NotImplementedError` thì
+kết thúc bằng `RUN_ERROR`; đóng stream thì task điều tra bị cancel; retry hiện ra trong kết quả tool call.
+Demo với mock-server `--fault-rate 0.2` (UI hiện `retried ×1` ở 2 tool call, stats `retries 2`, vẫn `done`):
+![retry](../../advanced/screenshots/agui-retry-fault0.2.png)
+![timeline](../../advanced/screenshots/agui-timeline-chat.png)
+Điều tôi chưa kiểm: chỉ thử trên Edge headless, chat là luật (không LLM) nên chỉ hiểu một số từ khoá.

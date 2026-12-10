@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Minimal MCP Apps host (demo)</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 10px; }
+  .row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+  iframe { width: 100%; border: 1px solid #8886; border-radius: 6px; min-height: 300px; }
+</style></head>
+<body>
+<div class="row"><b>Host demo</b> <select id="case" aria-label="case"></select>
+  <button id="open">review_case</button> <span id="note"></span></div>
+<iframe id="view" sandbox="allow-scripts" title="case-review"></iframe>
+<script>
+"use strict";
+// Minimal MCP Apps host: renders the ui:// resource in a sandboxed iframe and relays
+// JSON-RPC from the view to the case-review server through POST /call.
+const view = document.getElementById("view");
+let current = null;
+const reply = (id, result) => view.contentWindow.postMessage({ jsonrpc: "2.0", id, result }, "*");
+const push = (method, params) => view.contentWindow.postMessage({ jsonrpc: "2.0", method, params }, "*");
+async function call(name, args) {
+  const r = await fetch("/call", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, arguments: args }) });
+  return r.json();
+}
+window.addEventListener("message", async (event) => {
+  if (event.source !== view.contentWindow) return;
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.method === "ui/initialize") {
+    reply(m.id, { protocolVersion: "2026-01-26", hostInfo: { name: "demo-host", version: "1" },
+                  hostCapabilities: {}, hostContext: {} });
+  } else if (m.method === "ui/notifications/initialized") {
+    if (current) { push("ui/notifications/tool-input", { arguments: { case_id: current } });
+                   push("ui/notifications/tool-result", await call("review_case", { case_id: current })); }
+  } else if (m.method === "tools/call") {
+    const result = await call(m.params.name, m.params.arguments);
+    document.getElementById("note").textContent = "view called " + m.params.name;
+    reply(m.id, result);
+  } else if (m.method === "ui/notifications/size-changed") {
+    view.style.height = Math.max(300, m.params.height + 16) + "px";
+  }
+});
+document.getElementById("open").addEventListener("click", async () => {
+  current = document.getElementById("case").value;
+  view.srcdoc = await (await fetch("/ui")).text();   // reloads the view, which re-initializes
+});
+fetch("/cases").then((r) => r.json()).then((d) => {
+  const sel = document.getElementById("case");
+  d.case_ids.forEach((id) => { const o = document.createElement("option"); o.value = id; o.textContent = id; sel.append(o); });
+  const q = new URLSearchParams(location.search).get("case");
+  if (q) { sel.value = q; document.getElementById("open").click(); }
+});
+</script>
+</body></html>

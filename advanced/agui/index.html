@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AG-UI case investigation</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; display: grid; grid-template-columns: 1.2fr 1fr; height: 100vh; }
+  section { padding: 12px; overflow: auto; border-right: 1px solid #8884; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  h2 { font-size: 12px; margin: 12px 0 4px; text-transform: uppercase; opacity: .7; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  ul { list-style: none; padding: 0; margin: 0; font-size: 12px; }
+  li { padding: 2px 0; border-bottom: 1px solid #8883; }
+  code { font-family: ui-monospace, monospace; word-break: break-all; }
+  .retry { background: #f0ad4e66; padding: 0 5px; border-radius: 8px; }
+  .err { background: #d9534f66; padding: 0 5px; border-radius: 8px; }
+  .you { text-align: right; } .bot { opacity: .95; }
+  #chatlog { min-height: 200px; } #chatlog div { margin: 4px 0; }
+  input, select, button { padding: 4px 8px; }
+</style>
+</head>
+<body>
+<section>
+  <h1>Investigation timeline</h1>
+  <div class="row">
+    <select id="case" aria-label="case id"></select>
+    <button id="run">Investigate</button><span id="status">idle</span>
+  </div>
+  <h2>Stats</h2><div id="stats"></div>
+  <h2>Steps</h2><ul id="steps"></ul>
+  <h2>Tool calls</h2><ul id="tools"></ul>
+  <h2>Trace timeline</h2><ul id="timeline"></ul>
+</section>
+<section>
+  <h1>Chat</h1>
+  <div id="chatlog"></div>
+  <div class="row">
+    <input id="q" size="30" placeholder="How much is refunded? Who is responsible?" aria-label="question">
+    <button id="ask">Ask</button>
+  </div>
+</section>
+<script>
+"use strict";
+window.addEventListener("unhandledrejection", (e) => {
+  document.getElementById("chatlog").append(el("div", "client error: " + (e.reason && e.reason.message || e.reason), "bot"));
+});
+const threadId = "thread-" + Math.random().toString(36).slice(2);
+let state = {};
+let activeBot = null;
+const toolRows = new Map();
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = String(text);
+  if (cls) n.className = cls;
+  return n;
+}
+function applyPatch(doc, ops) {
+  for (const op of ops) {
+    const parts = op.path.split("/").slice(1).map((p) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
+    if (!parts.length) { doc = op.value; continue; }
+    let parent = doc;
+    for (const part of parts.slice(0, -1)) parent = parent[Array.isArray(parent) ? Number(part) : part];
+    const key = parts[parts.length - 1];
+    if (Array.isArray(parent)) {
+      if (op.op === "add") key === "-" ? parent.push(op.value) : parent.splice(Number(key), 0, op.value);
+      else if (op.op === "replace") parent[Number(key)] = op.value;
+      else if (op.op === "remove") parent.splice(Number(key), 1);
+    } else if (op.op === "remove") delete parent[key];
+    else parent[key] = op.value;
+  }
+  return doc;
+}
+function renderState() {
+  document.getElementById("status").textContent = state.status || "idle";
+  const s = state.stats || {};
+  document.getElementById("stats").textContent =
+    `tool calls ${s.tool_calls || 0} · retries ${s.retries || 0} · errors ${s.errors || 0}`;
+  const tl = document.getElementById("timeline");
+  tl.replaceChildren();
+  (state.timeline || []).forEach((e) => {
+    const li = el("li");
+    li.append(el("code", `${e.event_type} ${e.actor}${e.target ? " → " + e.target : ""} ` +
+      `${e.decision_code || e.tool_name || ""}`));
+    tl.append(li);
+  });
+}
+function step(name, running) {
+  const list = document.getElementById("steps");
+  let li = [...list.children].find((c) => c.dataset.name === name);
+  if (!li) { li = el("li"); li.dataset.name = name; list.append(li); }
+  li.textContent = (running ? "▶ " : "✔ ") + name;
+}
+function handle(ev) {
+  switch (ev.type) {
+    case "RUN_STARTED": break;
+    case "STATE_SNAPSHOT": // a new investigation starts: reset the panes (chat runs send no snapshot)
+      document.getElementById("steps").replaceChildren();
+      document.getElementById("tools").replaceChildren();
+      toolRows.clear();
+      state = ev.snapshot; renderState(); break;
+    case "STATE_DELTA": state = applyPatch(state, ev.delta); renderState(); break;
+    case "STEP_STARTED": step(ev.stepName, true); break;
+    case "STEP_FINISHED": step(ev.stepName, false); break;
+    case "TOOL_CALL_START": {
+      const li = el("li"); li.append(el("code", ev.toolCallName + " …"));
+      document.getElementById("tools").append(li); toolRows.set(ev.toolCallId, { li, name: ev.toolCallName, args: "" });
+      break;
+    }
+    case "TOOL_CALL_ARGS": toolRows.get(ev.toolCallId).args += ev.delta; break;
+    case "TOOL_CALL_RESULT": {
+      const row = toolRows.get(ev.toolCallId);
+      const r = JSON.parse(ev.content);
+      row.li.replaceChildren(el("code", `${row.name} ${row.args} → ${r.error ? r.error : r.evidence_ref}`));
+      if (r.retried) row.li.append(" ", el("span", "retried ×" + r.retried, "retry"));
+      if (r.error) row.li.append(" ", el("span", "failed", "err"));
+      break;
+    }
+    case "TEXT_MESSAGE_START": {
+      activeBot = el("div", "", "bot"); document.getElementById("chatlog").append(activeBot); break;
+    }
+    case "TEXT_MESSAGE_CONTENT": activeBot.textContent += ev.delta; break;
+    case "RUN_ERROR":
+      state.status = "error"; renderState();
+      document.getElementById("chatlog").append(el("div", "error: " + ev.message, "bot"));
+      break;
+  }
+}
+async function post(text, caseId) {
+  const body = { threadId, runId: "run-" + Date.now(), state: {}, tools: [], context: [],
+    forwardedProps: caseId ? { case_id: caseId } : {},
+    messages: [{ id: "m" + Date.now(), role: "user", content: text }] };
+  const res = await fetch("/agent", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body) });
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const frame = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
+      const data = frame.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("");
+      if (data) handle(JSON.parse(data));
+    }
+  }
+}
+document.getElementById("run").addEventListener("click", () => {
+  const id = document.getElementById("case").value;
+  document.getElementById("chatlog").append(el("div", "Investigate " + id, "you"));
+  post("Investigate " + id, id);
+});
+document.getElementById("ask").addEventListener("click", () => {
+  const q = document.getElementById("q"); if (!q.value.trim()) return;
+  document.getElementById("chatlog").append(el("div", q.value, "you"));
+  post(q.value, null); q.value = "";
+});
+fetch("/cases").then((r) => r.json()).then(async (d) => {
+  const sel = document.getElementById("case");
+  d.case_ids.forEach((id) => { const o = el("option", id); o.value = id; sel.append(o); });
+  // Demo helper: /?case=L3A_MOCK_022&ask=who%20is%20responsible runs a case then asks a question.
+  const params = new URLSearchParams(location.search);
+  if (params.get("case")) {
+    sel.value = params.get("case");
+    document.getElementById("chatlog").append(el("div", "Investigate " + sel.value, "you"));
+    await post("Investigate " + sel.value, sel.value);
+    if (params.get("ask")) {
+      document.getElementById("chatlog").append(el("div", params.get("ask"), "you"));
+      await post(params.get("ask"), null);
+    }
+  }
+});
+</script>
+</body>
+</html>

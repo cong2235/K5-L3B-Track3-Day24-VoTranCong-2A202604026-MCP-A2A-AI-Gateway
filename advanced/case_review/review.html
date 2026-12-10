@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case review</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 12px; font-size: 13px; }
+  h1 { font-size: 16px; margin: 0 0 8px; }
+  h2 { font-size: 13px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .badge { padding: 2px 8px; border-radius: 10px; background: #8884; }
+  .warn { background: #d9534f55; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid #8884; vertical-align: top; }
+  code { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+  button { padding: 4px 10px; cursor: pointer; }
+  #msg { margin-left: 8px; opacity: .8; }
+</style>
+</head>
+<body>
+<h1 id="title">Case review</h1>
+<div id="summary" class="row"></div>
+<h2>Financial resolution</h2><div id="money"></div>
+<h2>Responsible parties</h2><div id="parties"></div>
+<h2>Data conflicts</h2><div id="conflicts"></div>
+<h2>Evidence refs</h2><table id="evidence"></table>
+<h2>Trace timeline</h2><table id="timeline"></table>
+<h2>Flag for re-review</h2>
+<div class="row">
+  <input id="reason" value="NEEDS_SECOND_LOOK" size="26" aria-label="reason code">
+  <button id="flag">Flag case</button><span id="msg"></span>
+</div>
+<script>
+"use strict";
+// Minimal MCP Apps view: JSON-RPC over postMessage, talks only to window.parent.
+let nextId = 1;
+const pending = new Map();
+let currentCase = null;
+
+function send(message) { window.parent.postMessage(message, "*"); }
+function request(method, params) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+}
+function notify(method, params) { send({ jsonrpc: "2.0", method, params }); }
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (cls) node.className = cls;
+  return node;
+}
+function fill(table, head, rows) {
+  table.replaceChildren();
+  const tr = el("tr");
+  head.forEach((h) => tr.append(el("th", h)));
+  table.append(tr);
+  rows.forEach((cells) => {
+    const row = el("tr");
+    cells.forEach((c) => { const td = el("td"); td.append(el("code", c)); row.append(td); });
+    table.append(row);
+  });
+}
+function reportSize() {
+  notify("ui/notifications/size-changed", {
+    width: document.documentElement.scrollWidth,
+    height: document.documentElement.scrollHeight,
+  });
+}
+
+function render(data) {
+  if (!data || !data.case_id) return;
+  currentCase = data.case_id;
+  document.getElementById("title").textContent = "Case " + data.case_id;
+  const a = data.assessment;
+  const summary = document.getElementById("summary");
+  summary.replaceChildren(
+    el("span", a.primary_issue, "badge"), el("span", a.case_status, "badge"),
+    el("span", "confidence " + a.confidence, "badge"),
+    el("span", data.flagged ? "flagged" : "not flagged", data.flagged ? "badge warn" : "badge"));
+  const fin = data.financial_resolution;
+  const money = document.getElementById("money");
+  money.replaceChildren(el("div", "Refund: " + fin.recommended_refund_brl + " " + fin.currency));
+  const lines = el("table");
+  fill(lines, ["reason", "amount", "entity"],
+       fin.refund_lines.map((l) => [l.reason_code, l.amount_brl, l.entity_id]));
+  money.append(lines);
+  fill(document.getElementById("parties"), ["party", "id"],
+       data.responsible_parties.map((p) => [p.party_type, p.party_id]));
+  const conflicts = document.getElementById("conflicts");
+  conflicts.replaceChildren();
+  if (data.data_conflicts.length === 0) conflicts.append(el("div", "none"));
+  else {
+    const t = el("table");
+    fill(t, ["field", "sources", "selected", "resolution"],
+         data.data_conflicts.map((c) => [c.field, c.sources.join(", "), c.selected_source, c.resolution_code]));
+    conflicts.append(t);
+  }
+  fill(document.getElementById("evidence"), ["evidence_ref", "consumed by"],
+       data.evidence.map((e) => [e.evidence_ref, e.consumed_by.length ? e.consumed_by.join(", ") : "UNLINKED"]));
+  fill(document.getElementById("timeline"), ["time", "event", "actor", "decision"],
+       data.timeline.map((t) => [t.occurred_at, t.event_type, t.actor, t.decision_code || t.tool_name || ""]));
+  reportSize();
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent) return;
+  const msg = event.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  if (msg.id !== undefined && pending.has(msg.id) && (msg.result !== undefined || msg.error)) {
+    const p = pending.get(msg.id); pending.delete(msg.id);
+    msg.error ? p.reject(new Error(msg.error.message || "error")) : p.resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result") {
+    render((msg.params || {}).structuredContent);
+  }
+});
+
+document.getElementById("flag").addEventListener("click", async () => {
+  const out = document.getElementById("msg");
+  if (!currentCase) { out.textContent = "no case loaded"; return; }
+  try {
+    const result = await request("tools/call", {
+      name: "flag_case",
+      arguments: { case_id: currentCase, reason_code: document.getElementById("reason").value },
+    });
+    const sc = result.structuredContent || {};
+    out.textContent = sc.created ? "flagged" : "already flagged";
+  } catch (err) { out.textContent = "failed: " + err.message; }
+  reportSize();
+});
+
+request("ui/initialize", {
+  appCapabilities: {}, appInfo: { name: "case-review", version: "1.0.0" },
+  protocolVersion: "2026-01-26",
+}).then(() => { notify("ui/notifications/initialized", {}); reportSize(); })
+  .catch(() => {});
+</script>
+</body>
+</html>
